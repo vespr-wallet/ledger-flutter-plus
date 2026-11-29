@@ -14,6 +14,7 @@ const _device = LedgerDevice(
 
 class _BlePlatform extends UniversalBlePlatform {
   bool connected = false;
+  bool failNextWrite = false;
   final writes = StreamController<Uint8List>.broadcast(sync: true);
 
   void loseConnection() {
@@ -71,8 +72,13 @@ class _BlePlatform extends UniversalBlePlatform {
     String characteristic,
     Uint8List value,
     BleOutputProperty property,
-  ) async =>
-      writes.add(value);
+  ) async {
+    if (failNextWrite) {
+      failNextWrite = false;
+      throw Exception("write failed");
+    }
+    writes.add(value);
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -160,5 +166,84 @@ void main() {
     final active = await send(connection, 1);
     await connection.disconnect();
     await expectLater(active, throwsA(isA<ConnectionLostException>()));
+  });
+
+  group("two connections to one device", () {
+    /// Commands written to the device so far, in order.
+    late List<int> written;
+    setUp(() {
+      written = [];
+      platform.writes.stream.listen((packet) => written.add(packet[5]));
+    });
+
+    Future<void> writtenCount(int count) async {
+      while (written.length < count) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    test("run their requests one at a time and each gets its own reply", () async {
+      final a = await connect();
+      final b = await connect();
+
+      final first = a.sendOperation(_ByteOperation(1));
+      final second = b.sendOperation(_ByteOperation(2));
+      await writtenCount(1);
+      await pumpEventQueue();
+      expect(written, [1], reason: "the second request waits for the first reply");
+
+      platform.respond([5, 0, 0, 0, 1, 7]);
+      expect(await first.timeout(const Duration(seconds: 1)), 7);
+
+      await writtenCount(2);
+      platform.respond([5, 0, 0, 0, 1, 8]);
+      expect(await second.timeout(const Duration(seconds: 1)), 8);
+    });
+
+    test("connecting again while a request waits keeps its reply with it", () async {
+      final a = await connect();
+      final first = await send(a, 1);
+
+      // e.g. the user left a screen while the device still shows its review, and opened another
+      final b = await connect();
+      final second = b.sendOperation(_ByteOperation(2));
+
+      platform.respond([5, 0, 0, 0, 1, 7]);
+      expect(await first.timeout(const Duration(seconds: 1)), 7);
+
+      await writtenCount(2);
+      platform.respond([5, 0, 0, 0, 1, 8]);
+      expect(await second.timeout(const Duration(seconds: 1)), 8);
+    });
+
+    test("a failing request does not block the next one", () async {
+      final a = await connect();
+      final b = await connect();
+
+      platform.failNextWrite = true;
+      final first = a.sendOperation(_ByteOperation(1));
+      final second = b.sendOperation(_ByteOperation(2));
+      await expectLater(first, throwsA(isA<Exception>()));
+
+      await writtenCount(1);
+      expect(written, [2]);
+      platform.respond([5, 0, 0, 0, 1, 8]);
+      expect(await second.timeout(const Duration(seconds: 1)), 8);
+    });
+
+    test("disconnecting fails the waiting request and the one queued behind it", () async {
+      final a = await connect();
+      final b = await connect();
+
+      final first = a.sendOperation(_ByteOperation(1));
+      final second = b.sendOperation(_ByteOperation(2));
+      final firstFailed = expectLater(first, throwsA(isA<ConnectionLostException>()));
+      final secondFailed = expectLater(second, throwsA(isA<ConnectionLostException>()));
+      await writtenCount(1);
+
+      await a.disconnect();
+      await firstFailed;
+      await secondFailed;
+    });
   });
 }

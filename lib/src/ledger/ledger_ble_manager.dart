@@ -65,6 +65,10 @@ class LedgerBleConnectionManager extends ConnectionManager {
   Future<void> connect(LedgerDevice device) async {
     if (_disposed) throw LedgerManagerDisposedException(ConnectionType.ble);
 
+    // Already in session: keep its gateway. A new gateway would take over the device's notifications, so a reply to a
+    // request still waiting on the old gateway would reach the new one and complete the wrong request.
+    if (_connectedDevices.containsKey(_canonicalId(device.id))) return;
+
     final availabilityState = await UniversalBle.getBluetoothAvailabilityState();
     final granted = await onPermissionRequest(availabilityState);
     if (!granted) {
