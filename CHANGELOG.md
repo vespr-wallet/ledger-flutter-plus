@@ -1,6 +1,7 @@
 ## 2.0.1
 
 - Fixed two USB exchanges on the same open device running at once and reading each other's reply packets, e.g. when two `LedgerConnection`s share the device. USB exchanges now run one at a time, in call order, on every backend ledger_usb_plus drives (Android USB, WebHID, WebUSB). A failed exchange lets the next one run. `disconnect()` and `dispose()` fail the running USB exchange and the ones queued behind it with `ConnectionLostException` right away, even if the backend's read never returns
+- Dependencies: ledger_usb_plus ^1.1.2 (was ^1.0.8). It drops leftover reply packets from an abandoned request, and its WebUSB backend ends a waiting read when the device closes or is unplugged, so an exchange from a closed session can't keep reading the next session's replies
 - Toolchain: Flutter 3.50.1 (Dart 3.14.0) for development (`.tool-versions`); the minimum SDK constraints are unchanged, so consumers see no change
 - CI: the PR workflow fails on unformatted Dart code (`dart format --set-exit-if-changed`); the code already passed, so nothing was reformatted
 

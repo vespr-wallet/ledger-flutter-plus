@@ -15,7 +15,7 @@ dependencies:
 
   universal_ble: ^3.3.0
   universal_platform: ^1.1.0
-  ledger_usb_plus: ^1.0.8
+  ledger_usb_plus: ^1.1.2
   rxdart: ^0.28.0
   collection: ^1.19.1
 
