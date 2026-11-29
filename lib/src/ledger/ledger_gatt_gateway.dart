@@ -6,6 +6,7 @@ import "package:flutter/foundation.dart";
 import "package:universal_platform/universal_platform.dart";
 
 import "../../ledger_flutter_plus.dart";
+import "../concurrency/request_queue.dart";
 import "../operations/ledger_operations.dart";
 
 const _bleWriteTimeout = Duration(seconds: 10);
@@ -20,6 +21,11 @@ class LedgerGattGateway extends GattGateway {
   int _mtu;
 
   final _pendingOperations = ListQueue<_Request>();
+
+  /// Replies are not tagged with their request, so only one request may wait for a reply at a time. Each
+  /// [LedgerConnection] queues its own requests, but every connection to this device shares this gateway, so requests
+  /// also run one at a time here, in call order.
+  final _requests = RequestQueue();
   final Function(Object)? _onError;
 
   bool _disposed = false;
@@ -179,6 +185,7 @@ class LedgerGattGateway extends GattGateway {
     _disposed = true;
     unawaited(_gattReader.close());
     final error = ConnectionLostException(connectionType: ConnectionType.ble);
+    _requests.dispose(failRunningWith: error);
     while (_pendingOperations.isNotEmpty) {
       final request = _pendingOperations.removeFirst();
       if (!request.completer.isCompleted) request.completer.completeError(error);
@@ -196,6 +203,11 @@ class LedgerGattGateway extends GattGateway {
     LedgerRawOperation operation, {
     LedgerTransformer? transformer,
   }) async {
+    if (_disposed) throw ConnectionLostException(connectionType: ConnectionType.ble);
+    return _requests.enqueueRequest(() => _sendOperation<T>(operation, transformer));
+  }
+
+  Future<T> _sendOperation<T>(LedgerRawOperation operation, LedgerTransformer? transformer) async {
     final supported = await isRequiredServiceSupported();
     if (_disposed) throw ConnectionLostException(connectionType: ConnectionType.ble);
     if (!supported) {
