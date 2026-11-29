@@ -39,6 +39,9 @@ class RequestQueue {
   final Queue<({FutureOr Function() data, Completer completer})> _requests = Queue();
   bool _isSending = false;
 
+  /// Caller of the request currently running, so [dispose] can fail it.
+  Completer? _running;
+
   RequestQueue({
     this.inFlightTimeout,
     Completer<void>? isReady,
@@ -72,6 +75,7 @@ class RequestQueue {
       }
       _isSending = true;
       final (data: request, completer: completer) = _requests.removeFirst();
+      _running = completer;
 
       try {
         final inFlightTimeout = this.inFlightTimeout;
@@ -89,6 +93,7 @@ class RequestQueue {
       } catch (e) {
         completer.completeErrorIfPending(e);
       }
+      _running = null;
     } catch (e) {
       // ignore: avoid_print
       print("MessageQueue: Error fetching request with queue removeFirst");
@@ -96,7 +101,11 @@ class RequestQueue {
     await _sendNext();
   }
 
-  void dispose() {
+  /// Fails every queued request with a [StateError]; the running one is left to finish.
+  ///
+  /// With [failRunningWith], the running request's caller fails with that error right away (the request itself still
+  /// runs to its end, but nobody waits for it), and queued requests fail with it too.
+  void dispose({Object? failRunningWith}) {
     if (_disposed) {
       return;
     }
@@ -107,11 +116,14 @@ class RequestQueue {
       _isReady.completeErrorIfPending(
         StateError("RequestQueue disposed"),
       );
+      if (failRunningWith != null) {
+        _running?.completeErrorIfPending(failRunningWith);
+      }
       while (_requests.isNotEmpty) {
         final req = _requests.removeFirst();
 
         req.completer.completeErrorIfPending(
-          StateError("Pending Request Canceled | RequestQueue disposed"),
+          failRunningWith ?? StateError("Pending Request Canceled | RequestQueue disposed"),
         );
       }
     } catch (e) {
