@@ -6,6 +6,7 @@ import "package:ledger_usb_plus/usb_device.dart";
 import "package:universal_platform/universal_platform.dart";
 
 import "../../ledger_flutter_plus.dart" hide LedgerOperation;
+import "../concurrency/request_queue.dart";
 import "../operations/ledger_operations.dart";
 import "../utils/ledger_exception_utils.dart";
 
@@ -14,7 +15,20 @@ class LedgerUsbManager extends ConnectionManager {
 
   final _ledgerUsb = LedgerUsb();
 
+  /// ledger_usb_plus drives one open device, shared by every [LedgerConnection] made from this manager. Each
+  /// connection already queues its own requests, but two connections could still exchange at the same time and read
+  /// each other's reply packets, so exchanges also run one at a time here, in call order.
+  RequestQueue _exchanges = RequestQueue();
+
   LedgerUsbManager();
+
+  /// Fails the running exchange's caller and every queued exchange with [ConnectionLostException], and starts a
+  /// fresh queue for the next session. The running exchange itself ends when the device closes.
+  void _failExchanges() {
+    final exchanges = _exchanges;
+    _exchanges = RequestQueue();
+    exchanges.dispose(failRunningWith: ConnectionLostException(connectionType: connectionType));
+  }
 
   @override
   Future<void> connect(LedgerDevice device) async {
@@ -33,6 +47,7 @@ class LedgerUsbManager extends ConnectionManager {
   Future<void> disconnect(String deviceId) async {
     if (_disposed) throw LedgerManagerDisposedException(connectionType);
 
+    _failExchanges();
     try {
       await _ledgerUsb.close();
     } on PlatformException catch (ex) {
@@ -51,7 +66,8 @@ class LedgerUsbManager extends ConnectionManager {
     try {
       final writer = ByteDataWriter();
       final apdus = await operation.write(writer);
-      final response = await _ledgerUsb.exchange(apdus);
+      if (_disposed) throw ConnectionLostException(connectionType: connectionType);
+      final response = await _exchanges.enqueueRequest(() => _ledgerUsb.exchange(apdus));
       final reader = ByteDataReader();
       if (transformer != null) {
         final transformed = await transformer.onTransform(response);
@@ -106,6 +122,7 @@ class LedgerUsbManager extends ConnectionManager {
     if (_disposed) return;
     _disposed = true;
 
+    _failExchanges();
     try {
       await _ledgerUsb.close();
     } on PlatformException catch (ex) {
