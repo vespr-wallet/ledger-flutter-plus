@@ -1,3 +1,7 @@
+## Unreleased
+
+- Toolchain: Flutter 3.50.2 (Dart 3.14.2) for development (`.tool-versions`); the minimum SDK constraints are unchanged, so consumers see no change
+
 ## 2.0.2
 
 - Fixed two `LedgerConnection`s to the same BLE device getting each other's replies. BLE requests now also run one at a time per device, in call order, and connecting to a device already in session reuses its session instead of starting a second one that took over the replies of a request still waiting. A failed request lets the next one run; losing the link or `disconnect()` fails the waiting request and the ones queued behind it with `ConnectionLostException`
