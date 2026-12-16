@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Toolchain: Flutter 3.50.2 (Dart 3.14.2) for development (`.tool-versions`); the minimum SDK constraints are unchanged, so consumers see no change
+- Toolchain: Flutter 3.50.3 (Dart 3.14.3) for development (`.tool-versions`); the minimum SDK constraints are unchanged, so consumers see no change
 
 ## 2.0.2
 
